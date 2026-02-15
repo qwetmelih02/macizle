@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>StreamCast — Yayıncı</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #08080b;
+      --surf: #101015;
+      --card: #16161e;
+      --border: #22222e;
+      --accent: #e8ff3e;
+      --red: #ff4040;
+      --green: #3effa8;
+      --text: #e8e8f2;
+      --muted: #54546a;
+    }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; overflow-x: hidden; }
+
+    /* grain */
+    body::after {
+      content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 999;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+      opacity: 0.4;
+    }
+
+    /* ── HEADER ── */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 28px; border-bottom: 1px solid var(--border);
+      background: var(--bg); position: sticky; top: 0; z-index: 50;
+    }
+    .logo { font-family: 'Bebas Neue', sans-serif; font-size: 1.7rem; letter-spacing: 0.1em; color: var(--accent); }
+    .logo em { color: var(--text); font-style: normal; }
+    .badge-row { display: flex; gap: 10px; align-items: center; }
+    .pill {
+      display: flex; align-items: center; gap: 6px;
+      padding: 5px 13px; border-radius: 999px;
+      border: 1px solid var(--border);
+      font-family: 'Space Mono', monospace; font-size: 0.68rem;
+      color: var(--muted); transition: all .3s;
+    }
+    .pill.live { border-color: var(--red); color: var(--red); box-shadow: 0 0 14px #ff404030; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .pill.live .dot { animation: blink 1.1s infinite; }
+    @keyframes blink { 0%,100%{opacity:1}50%{opacity:.2} }
+    .timer-display { font-family: 'Space Mono', monospace; font-size: 0.8rem; color: var(--muted); }
+
+    /* ── LAYOUT ── */
+    .layout { display: grid; grid-template-columns: 1fr 320px; height: calc(100vh - 57px); }
+
+    /* ── MAIN AREA ── */
+    .main-col { display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+    .preview-area {
+      flex: 1; background: #04040a; display: flex; align-items: center; justify-content: center;
+      position: relative; overflow: hidden;
+    }
+    video#preview { max-width: 100%; max-height: 100%; display: none; border-radius: 3px; }
+    video#preview.show { display: block; }
+
+    .idle-screen {
+      display: flex; flex-direction: column; align-items: center; gap: 18px; text-align: center; padding: 40px;
+    }
+    .idle-screen.hidden { display: none; }
+    .monitor-icon {
+      width: 90px; height: 90px; border: 1.5px solid var(--border); border-radius: 14px;
+      display: flex; align-items: center; justify-content: center;
+      position: relative;
+    }
+    .monitor-icon::after {
+      content: ''; position: absolute; bottom: -22px; left: 50%; transform: translateX(-50%);
+      width: 30px; height: 1.5px; background: var(--border);
+    }
+    .idle-screen h2 { font-family: 'Bebas Neue', sans-serif; font-size: 2.4rem; letter-spacing: .06em; color: var(--muted); }
+    .idle-screen p { font-size: .82rem; color: var(--muted); line-height: 1.7; max-width: 280px; }
+
+    /* scanlines removed */
+
+    /* REC badge */
+    .rec-tag {
+      position: absolute; top: 14px; left: 14px; z-index: 10;
+      background: #ff404099; padding: 4px 10px; border-radius: 4px;
+      font-family: 'Space Mono', monospace; font-size: .68rem; font-weight: 700;
+      letter-spacing: .08em; display: flex; align-items: center; gap: 6px;
+      opacity: 0; transition: opacity .3s;
+    }
+    .rec-tag.show { opacity: 1; }
+
+    /* viewer count */
+    .viewer-tag {
+      position: absolute; top: 14px; right: 14px; z-index: 10;
+      background: rgba(8,8,11,.75); border: 1px solid var(--border);
+      padding: 4px 12px; border-radius: 4px;
+      font-family: 'Space Mono', monospace; font-size: .68rem; color: var(--muted);
+      display: flex; align-items: center; gap: 6px;
+    }
+    .viewer-tag.has-viewers { border-color: var(--green); color: var(--green); }
+
+    /* ── CONTROLS ── */
+    .controls {
+      padding: 14px 22px; border-top: 1px solid var(--border);
+      display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 9px 18px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--card);
+      color: var(--text); font-family: 'DM Sans', sans-serif;
+      font-size: .83rem; font-weight: 500; cursor: pointer;
+      transition: all .18s; white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn:disabled { opacity: .3; cursor: not-allowed; pointer-events: none; }
+    .btn.primary { background: var(--accent); color: #08080b; border-color: var(--accent); font-weight: 700; }
+    .btn.primary:hover { background: #d4eb38; }
+    .btn.danger { background: var(--red); color: #fff; border-color: var(--red); }
+    .btn.danger:hover { background: #e03333; }
+    .spacer { flex: 1; }
+
+    /* ── SIDEBAR ── */
+    .sidebar { display: flex; flex-direction: column; overflow: hidden; }
+    .stabs { display: flex; border-bottom: 1px solid var(--border); }
+    .stab {
+      flex: 1; padding: 13px 6px; text-align: center; cursor: pointer;
+      font-family: 'Space Mono', monospace; font-size: .65rem; letter-spacing: .04em;
+      color: var(--muted); background: none; border: none; border-bottom: 2px solid transparent;
+      transition: all .2s;
+    }
+    .stab.on { color: var(--accent); border-bottom-color: var(--accent); }
+    .spanel { display: none; flex: 1; overflow-y: auto; padding: 18px; }
+    .spanel.on { display: block; }
+
+    /* Share box */
+    .share-box {
+      background: var(--surf); border: 1px solid var(--border); border-radius: 10px;
+      padding: 20px; margin-bottom: 18px;
+    }
+    .share-box h3 { font-family: 'Bebas Neue', sans-serif; font-size: 1.1rem; letter-spacing: .06em; margin-bottom: 4px; }
+    .share-box p { font-size: .78rem; color: var(--muted); margin-bottom: 14px; line-height: 1.5; }
+    .link-row { display: flex; gap: 8px; }
+    .link-input {
+      flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+      padding: 8px 12px; font-family: 'Space Mono', monospace; font-size: .65rem;
+      color: var(--muted); outline: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .copy-btn {
+      padding: 8px 14px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text); font-size: .78rem; cursor: pointer;
+      transition: all .2s; white-space: nowrap; font-family: 'DM Sans', sans-serif;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .copy-btn.copied { border-color: var(--green); color: var(--green); }
+
+    /* Viewers */
+    .viewers-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+    .viewer-card {
+      background: var(--surf); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 14px; display: flex; align-items: center; gap: 10px;
+      animation: slideIn .3s ease;
+    }
+    @keyframes slideIn { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:none} }
+    .v-avatar {
+      width: 32px; height: 32px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent) 0%, #3effa8 100%);
+      display: flex; align-items: center; justify-content: center;
+      font-family: 'Bebas Neue', sans-serif; font-size: .9rem; color: #08080b; flex-shrink: 0;
+    }
+    .v-info { flex: 1; min-width: 0; }
+    .v-name { font-size: .82rem; font-weight: 500; }
+    .v-status { font-family: 'Space Mono', monospace; font-size: .62rem; color: var(--green); }
+    .v-no { color: var(--muted); font-size: .8rem; text-align: center; padding: 30px 0; }
+
+    /* Settings */
+    .sg { margin-bottom: 20px; }
+    .slabel {
+      display: block; font-family: 'Space Mono', monospace; font-size: .65rem;
+      letter-spacing: .07em; color: var(--muted); text-transform: uppercase; margin-bottom: 7px;
+    }
+    select, input[type=range] {
+      width: 100%; background: var(--surf); border: 1px solid var(--border);
+      color: var(--text); border-radius: 6px; padding: 8px 12px;
+      font-family: 'DM Sans', sans-serif; font-size: .83rem; outline: none; cursor: pointer;
+      transition: border-color .2s;
+    }
+    select:focus { border-color: var(--accent); }
+    input[type=range] { padding: 0; height: 4px; accent-color: var(--accent); }
+    .range-val { text-align: right; font-family: 'Space Mono', monospace; font-size: .65rem; color: var(--muted); margin-top: 4px; }
+
+    /* Log */
+    .logbox {
+      background: var(--surf); border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px; height: calc(100% - 20px); overflow-y: auto; min-height: 200px;
+      font-family: 'Space Mono', monospace; font-size: .67rem; line-height: 1.9;
+    }
+    .le { color: var(--muted); }
+    .le.ok { color: var(--green); }
+    .le.err { color: var(--red); }
+    .le.hi { color: var(--accent); }
+
+    ::-webkit-scrollbar { width: 3px; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    @media(max-width:680px){
+      .layout{grid-template-columns:1fr;grid-template-rows:auto 1fr;height:auto;}
+      .main-col{border-right:none;border-bottom:1px solid var(--border);min-height:220px;}
+      .sidebar{height:400px;}
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Stream<em>Cast</em> <span style="font-family:'Space Mono',monospace;font-size:.65rem;color:var(--muted);letter-spacing:.04em;margin-left:6px">YAYINa</span></div>
+  <div class="badge-row">
+    <div class="pill" id="livePill"><div class="dot"></div><span id="liveText">HAZIR</span></div>
+    <div class="timer-display" id="timerEl">00:00:00</div>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- MAIN -->
+  <div class="main-col">
+    <div class="preview-area" id="previewArea">
+      <div class="rec-tag" id="recTag"><span style="width:6px;height:6px;border-radius:50%;background:#fff;display:inline-block;animation:blink 1s infinite"></span> REC</div>
+      <div class="viewer-tag" id="viewerTag">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span id="viewerCount">0</span> izleyici
+      </div>
+      <video id="preview" autoplay muted playsinline></video>
+      <div class="idle-screen" id="idleScreen">
+        <div class="monitor-icon">
+          <svg width="38" height="38" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="1.5" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        </div>
+        <h2>Yayına Başla</h2>
+        <p>Ekranını paylaşmaya başlamak için aşağıdan <strong style="color:var(--text)">"Yayını Başlat"</strong>a tıkla.</p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn primary" id="btnStart" onclick="startStream()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        Yayını Başlat
+      </button>
+      <button class="btn" id="btnRec" onclick="toggleRec()" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="8"/></svg>
+        Kayıt
+      </button>
+      <button class="btn" id="btnPause" onclick="togglePause()" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+        Duraklat
+      </button>
+      <div class="spacer"></div>
+      <button class="btn danger" id="btnStop" onclick="stopStream()" disabled>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+        Durdur
+      </button>
+    </div>
+  </div>
+
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <div class="stabs">
+      <button class="stab on" onclick="tab('share',this)">PAYLAŞ</button>
+      <button class="stab" onclick="tab('viewers',this)">İZLEYENLER</button>
+      <button class="stab" onclick="tab('settings',this)">AYARLAR</button>
+      <button class="stab" onclick="tab('log',this)">LOG</button>
+    </div>
+
+    <!-- SHARE -->
+    <div class="spanel on" id="spanel-share">
+      <div class="share-box">
+        <h3>İzleyici Bağlantısı</h3>
+        <p>Bu linki izlemek isteyenlerle paylaş. Tarayıcıda açmaları yeterli — kurulum gerekmez.</p>
+        <div class="link-row">
+          <input class="link-input" id="shareLink" readonly value="Önce yayını başlat…"/>
+          <button class="copy-btn" id="copyBtn" onclick="copyLink()">Kopyala</button>
+        </div>
+      </div>
+
+      <!-- ID display box -->
+      <div id="myIdBox" style="display:none;background:var(--surf);border:1px solid var(--accent);border-radius:10px;padding:16px;margin-bottom:18px;flex-direction:column;gap:10px">
+        <div style="font-family:'Space Mono',monospace;font-size:.65rem;letter-spacing:.06em;color:var(--accent)">YAYIN ID</div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <div id="myIdDisplay" style="flex:1;font-family:'Space Mono',monospace;font-size:1rem;font-weight:700;color:var(--text);letter-spacing:.08em;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px 14px"></div>
+          <button onclick="copyId()" id="copyIdBtn" style="padding:10px 14px;background:var(--card);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:'DM Sans',sans-serif;font-size:.8rem;cursor:pointer;transition:all .2s;white-space:nowrap">Kopyala</button>
+        </div>
+        <p style="font-size:.75rem;color:var(--muted);line-height:1.5">İzleyiciler bu ID'yi <code style="color:var(--accent);font-family:'Space Mono',monospace">viewer.html</code>'de girerek de bağlanabilir.</p>
+      </div>
+
+      <div style="background:var(--surf);border:1px solid var(--border);border-radius:10px;padding:16px">
+        <div style="font-family:'Space Mono',monospace;font-size:.65rem;letter-spacing:.06em;color:var(--muted);margin-bottom:12px">NASIL ÇALIŞIR?</div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <div style="display:flex;gap:10px;align-items:flex-start">
+            <div style="width:22px;height:22px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-family:'Bebas Neue',sans-serif;font-size:.8rem;color:#08080b;flex-shrink:0">1</div>
+            <p style="font-size:.78rem;color:var(--muted);line-height:1.5">Yayını başlat, otomatik bir ID oluşturulur.</p>
+          </div>
+          <div style="display:flex;gap:10px;align-items:flex-start">
+            <div style="width:22px;height:22px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-family:'Bebas Neue',sans-serif;font-size:.8rem;color:#08080b;flex-shrink:0">2</div>
+            <p style="font-size:.78rem;color:var(--muted);line-height:1.5">Linki izlemek isteyenlerle paylaş (WhatsApp, Telegram…).</p>
+          </div>
+          <div style="display:flex;gap:10px;align-items:flex-start">
+            <div style="width:22px;height:22px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-family:'Bebas Neue',sans-serif;font-size:.8rem;color:#08080b;flex-shrink:0">3</div>
+            <p style="font-size:.78rem;color:var(--muted);line-height:1.5">İzleyiciler linke tıklar, doğrudan P2P bağlantı kurulur.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEWERS -->
+    <div class="spanel" id="spanel-viewers">
+      <div style="font-family:'Space Mono',monospace;font-size:.65rem;letter-spacing:.06em;color:var(--muted);margin-bottom:14px">BAĞLI İZLEYİCİLER</div>
+      <div class="viewers-list" id="viewersList">
+        <div class="v-no">Henüz izleyici yok.</div>
+      </div>
+    </div>
+
+    <!-- SETTINGS -->
+    <div class="spanel" id="spanel-settings">
+      <div class="sg">
+        <span class="slabel">Çözünürlük</span>
+        <select id="res">
+          <option value="1920x1080">1920 × 1080 — Full HD</option>
+          <option value="1280x720" selected>1280 × 720 — HD</option>
+          <option value="854x480">854 × 480 — SD</option>
+          <option value="0">Orijinal (ekran boyutu)</option>
+        </select>
+      </div>
+      <div class="sg">
+        <span class="slabel">Kare Hızı</span>
+        <select id="fps">
+          <option value="60">60 FPS</option>
+          <option value="30" selected>30 FPS</option>
+          <option value="24">24 FPS</option>
+          <option value="15">15 FPS</option>
+        </select>
+      </div>
+      <div class="sg">
+        <span class="slabel">Video Kalitesi</span>
+        <input type="range" id="bitrate" min="500000" max="8000000" step="500000" value="3000000"
+               oninput="document.getElementById('bval').textContent=(this.value/1000000).toFixed(1)+' Mbps'"/>
+        <div class="range-val" id="bval">3.0 Mbps</div>
+      </div>
+      <div class="sg">
+        <span class="slabel">Ses</span>
+        <select id="audioSrc">
+          <option value="system">Sistem sesi</option>
+          <option value="both">Sistem + Mikrofon</option>
+          <option value="none">Sessiz</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- LOG -->
+    <div class="spanel" id="spanel-log">
+      <div class="logbox" id="logBox">
+        <div class="le hi">[StreamCast] Yayıncı modu başlatıldı.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ── VARS ── */
+let peer = null, stream = null, mediaRecorder = null;
+let connections = []; // {conn, id}
+let chunks = [], isRec = false, isPaused = false;
+let elapsed = 0, timerInt = null;
+let viewerIdx = 0;
+
+/* ── LOG ── */
+function log(msg, t='le'){
+  const b=document.getElementById('logBox');
+  const d=document.createElement('div'); d.className=t;
+  const ts=new Date().toLocaleTimeString('tr-TR');
+  d.textContent=`[${ts}] ${msg}`; b.appendChild(d); b.scrollTop=b.scrollHeight;
+}
+
+/* ── TIMER ── */
+function fmt(s){
+  const h=String(Math.floor(s/3600)).padStart(2,'0');
+  const m=String(Math.floor(s%3600/60)).padStart(2,'0');
+  const sc=String(s%60).padStart(2,'0');
+  return `${h}:${m}:${sc}`;
+}
+function startTimer(){ timerInt=setInterval(()=>{ if(!isPaused){ elapsed++; document.getElementById('timerEl').textContent=fmt(elapsed); } },1000); }
+function stopTimer(){ clearInterval(timerInt); elapsed=0; document.getElementById('timerEl').textContent='00:00:00'; }
+
+/* ── STATUS ── */
+function setLive(v){
+  const p=document.getElementById('livePill');
+  document.getElementById('liveText').textContent=v?'YAYINDA':'HAZIR';
+  p.classList.toggle('live',v);
+}
+
+/* ── TABS ── */
+function tab(name,el){
+  document.querySelectorAll('.spanel').forEach(p=>p.classList.remove('on'));
+  document.querySelectorAll('.stab').forEach(t=>t.classList.remove('on'));
+  document.getElementById('spanel-'+name).classList.add('on');
+  el.classList.add('on');
+}
+
+/* ── PEER INIT ── */
+function initPeer(){
+  return new Promise((res,rej)=>{
+    const id = String(Math.floor(100000 + Math.random() * 900000));
+
+    // Use PeerJS default cloud (api.peerjs.com) — most reliable free option
+    peer = new Peer(id);
+
+    peer.on('open', (assignedId)=>{
+      log(`PeerJS bağlandı — ID: ${assignedId}`, 'le hi');
+
+      // Show ID prominently in share panel
+      document.getElementById('myIdDisplay').textContent = assignedId;
+      document.getElementById('myIdBox').style.display = 'flex';
+
+      res(assignedId);
+    });
+    peer.on('error', e=>{ log('PeerJS hata: '+e.type+' — '+e.message,'le err'); rej(e); });
+
+    // incoming data connections from viewers requesting to watch
+    peer.on('connection', conn=>{
+      const vId = ++viewerIdx;
+      conn.on('open',()=>{
+        connections.push({conn, vId});
+        updateViewerCount();
+        addViewerCard(vId, conn.peer);
+        log(`İzleyici #${vId} bağlandı (${conn.peer}).`, 'le ok');
+        // call them with our stream
+        if(stream){
+          setTimeout(()=>{
+            try{
+              const call = peer.call(conn.peer, stream);
+              log(`İzleyici #${vId} için stream gönderiliyor.`, 'le');
+            }catch(e){ log('Çağrı hatası: '+e.message,'le err'); }
+          }, 500);
+        }
+      });
+      conn.on('close',()=>{
+        connections = connections.filter(c=>c.vId!==vId);
+        removeViewerCard(vId);
+        updateViewerCount();
+        log(`İzleyici #${vId} ayrıldı.`, 'le err');
+      });
+      conn.on('error',()=>{
+        connections = connections.filter(c=>c.vId!==vId);
+        removeViewerCard(vId); updateViewerCount();
+      });
+    });
+
+    peer.on('call', call=>{ call.answer(); });
+  });
+}
+
+/* ── VIEWER MANAGEMENT ── */
+function updateViewerCount(){
+  const n=connections.length;
+  document.getElementById('viewerCount').textContent=n;
+  const vt=document.getElementById('viewerTag');
+  vt.classList.toggle('has-viewers', n>0);
+}
+function addViewerCard(vId, peerId){
+  const list=document.getElementById('viewersList');
+  const empty=list.querySelector('.v-no'); if(empty) empty.remove();
+  const c=document.createElement('div'); c.className='viewer-card'; c.id='vc-'+vId;
+  const letter=String.fromCharCode(64+vId);
+  c.innerHTML=`<div class="v-avatar">${letter}</div><div class="v-info"><div class="v-name">İzleyici ${vId}</div><div class="v-status">● Canlı</div></div>`;
+  list.appendChild(c);
+}
+function removeViewerCard(vId){
+  const el=document.getElementById('vc-'+vId); if(el) el.remove();
+  if(!document.querySelectorAll('.viewer-card').length)
+    document.getElementById('viewersList').innerHTML='<div class="v-no">Henüz izleyici yok.</div>';
+}
+
+/* ── CALL ALL VIEWERS ── */
+function callViewers(){
+  if(!stream) return;
+  connections.forEach(({conn})=>{
+    try{ peer.call(conn.peer, stream); } catch(e){ log('Çağrı hatası: '+e.message,'le err'); }
+  });
+}
+
+/* ── START STREAM ── */
+async function startStream(){
+  document.getElementById('btnStart').disabled=true;
+  log('Ekran seçimi bekleniyor…','le');
+  try{
+    const r=document.getElementById('res').value;
+    const fps=parseInt(document.getElementById('fps').value);
+    let vConst={ frameRate:{ideal:fps} };
+    if(r!=='0'){ const [w,h]=r.split('x').map(Number); vConst.width={ideal:w}; vConst.height={ideal:h}; }
+
+    const disp=await navigator.mediaDevices.getDisplayMedia({ video:vConst, audio:true });
+    let tracks=[...disp.getVideoTracks()];
+
+    const aMode=document.getElementById('audioSrc').value;
+    if(aMode==='system' || aMode==='both') tracks.push(...disp.getAudioTracks());
+    if(aMode==='both'){
+      try{
+        const mic=await navigator.mediaDevices.getUserMedia({audio:true});
+        tracks.push(...mic.getAudioTracks());
+      }catch(e){ log('Mikrofon erişimi yok.','le err'); }
+    }
+
+    stream=new MediaStream(tracks);
+    const vid=document.getElementById('preview');
+    vid.srcObject=stream; vid.classList.add('show');
+    document.getElementById('idleScreen').classList.add('hidden');
+    document.getElementById('previewArea').classList.add('on');
+
+    setLive(true); startTimer();
+    document.getElementById('btnRec').disabled=false;
+    document.getElementById('btnPause').disabled=false;
+    document.getElementById('btnStop').disabled=false;
+
+    const vt=disp.getVideoTracks()[0].getSettings();
+    log(`Ekran yakalandı — ${vt.width}×${vt.height}@${vt.frameRate|0}fps`,'le ok');
+
+    // init peer
+    const myId=await initPeer();
+    const viewerUrl=buildViewerUrl(myId);
+    document.getElementById('shareLink').value=viewerUrl;
+    log(`Paylaşım linki hazır.`,'le hi');
+
+    callViewers(); // call anyone already waiting
+    disp.getVideoTracks()[0].addEventListener('ended', stopStream);
+
+  }catch(e){
+    log('Ekran yakalama başarısız: '+e.message,'le err');
+    document.getElementById('btnStart').disabled=false;
+  }
+}
+
+/* ── BUILD VIEWER URL ── */
+function buildViewerUrl(hostId){
+  const loc = window.location.href.split('?')[0];
+  const base = loc.replace(/[^\/\\]*$/, 'viewer.html');
+  return `${base}?host=${hostId}`;
+}
+
+/* ── COPY ── */
+function copyLink(){
+  const v=document.getElementById('shareLink').value;
+  if(v.startsWith('Önce')) return;
+  navigator.clipboard.writeText(v).then(()=>{
+    const b=document.getElementById('copyBtn');
+    b.textContent='Kopyalandı ✓'; b.classList.add('copied');
+    setTimeout(()=>{ b.textContent='Kopyala'; b.classList.remove('copied'); },2000);
+  });
+}
+function copyId(){
+  const v=document.getElementById('myIdDisplay').textContent;
+  if(!v) return;
+  navigator.clipboard.writeText(v).then(()=>{
+    const b=document.getElementById('copyIdBtn');
+    b.textContent='Kopyalandı ✓'; b.style.borderColor='var(--green)'; b.style.color='var(--green)';
+    setTimeout(()=>{ b.textContent='Kopyala'; b.style.borderColor=''; b.style.color=''; },2000);
+  });
+}
+
+/* ── RECORD ── */
+function toggleRec(){
+  if(!stream) return;
+  if(!isRec){
+    chunks=[];
+    const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9' : 'video/webm';
+    const br=parseInt(document.getElementById('bitrate').value);
+    mediaRecorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:br});
+    mediaRecorder.ondataavailable=e=>{ if(e.data?.size>0) chunks.push(e.data); };
+    mediaRecorder.onstop=saveRec;
+    mediaRecorder.start(1000); isRec=true;
+    document.getElementById('btnRec').innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg> Durdur';
+    document.getElementById('btnRec').classList.add('danger');
+    document.getElementById('recTag').classList.add('show');
+    log('Kayıt başladı.','le ok');
+  } else {
+    mediaRecorder.stop(); isRec=false;
+    document.getElementById('btnRec').innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="8"/></svg> Kayıt';
+    document.getElementById('btnRec').classList.remove('danger');
+    document.getElementById('recTag').classList.remove('show');
+    log('Kayıt durduruldu.','le');
+  }
+}
+function saveRec(){
+  if(!chunks.length) return;
+  const b=new Blob(chunks,{type:'video/webm'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(b);
+  a.download=`kayit_${new Date().toISOString().slice(0,19).replace(/[T:]/g,'-')}.webm`;
+  a.click();
+  log('Kayıt indirildi.','le ok');
+}
+
+/* ── PAUSE ── */
+function togglePause(){
+  isPaused=!isPaused;
+  if(mediaRecorder){ if(isPaused) mediaRecorder.pause(); else mediaRecorder.resume(); }
+  document.getElementById('livePill').classList.toggle('live',!isPaused);
+  document.getElementById('liveText').textContent=isPaused?'DURAKLATILDI':'YAYINDA';
+  const b=document.getElementById('btnPause');
+  b.innerHTML=isPaused
+    ?'<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> Devam'
+    :'<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg> Duraklat';
+  log(isPaused?'Duraklat.':'Devam edildi.','le');
+}
+
+/* ── STOP ── */
+function stopStream(){
+  if(isRec) toggleRec();
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; }
+  if(peer){ peer.destroy(); peer=null; }
+  connections=[]; updateViewerCount();
+  stopTimer(); setLive(false); isPaused=false;
+  document.getElementById('preview').srcObject=null;
+  document.getElementById('preview').classList.remove('show');
+  document.getElementById('idleScreen').classList.remove('hidden');
+  document.getElementById('previewArea').classList.remove('on');
+  document.getElementById('recTag').classList.remove('show');
+  document.getElementById('btnStart').disabled=false;
+  document.getElementById('btnRec').disabled=true;
+  document.getElementById('btnPause').disabled=true;
+  document.getElementById('btnStop').disabled=true;
+  document.getElementById('shareLink').value='Önce yayını başlat…';
+  document.getElementById('viewersList').innerHTML='<div class="v-no">Henüz izleyici yok.</div>';
+  log('Yayın sonlandırıldı.','le');
+}
+</script>
+</body>
+</html>
